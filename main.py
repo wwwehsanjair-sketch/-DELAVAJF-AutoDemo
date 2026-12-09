@@ -1,15 +1,18 @@
-
 import os
 import io
 import logging
 import asyncio
 
-from telegram import Update
-from telegram.ext import Application, MessageHandler, ContextTypes, filters
-from pydub import AudioSegment
 import imageio_ffmpeg
+from pydub import AudioSegment
+from telegram import Update
+from telegram.ext import (
+    Application,
+    MessageHandler,
+    ContextTypes,
+    filters,
+)
 
-# تنظیمات
 TOKEN = os.environ["BOT_TOKEN"]
 CHANNEL_ID = "@DELAVAJF"
 DEMO_SECONDS = 30
@@ -17,7 +20,10 @@ MARKER = "DELAVAJF_AUTO_DEMO"
 
 AudioSegment.converter = imageio_ffmpeg.get_ffmpeg_exe()
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s"
+)
 logger = logging.getLogger(__name__)
 
 
@@ -27,17 +33,23 @@ def create_demo(data):
     if len(audio) < DEMO_SECONDS * 1000:
         return None
 
-    # پیدا کردن بازه ۳۰ ثانیه‌ای با بیشترین انرژی صوتی
     best_start = 0
     best_rms = -1
 
-    for start in range(0, len(audio) - 30000 + 1, 2000):
-        section = audio[start:start + 30000]
+    for start in range(
+        0,
+        len(audio) - DEMO_SECONDS * 1000 + 1,
+        2000
+    ):
+        section = audio[start:start + DEMO_SECONDS * 1000]
+
         if section.rms > best_rms:
             best_rms = section.rms
             best_start = start
 
-    demo = audio[best_start:best_start + 30000]
+    demo = audio[
+        best_start:best_start + DEMO_SECONDS * 1000
+    ]
 
     output = io.BytesIO()
     demo.export(output, format="mp3", bitrate="128k")
@@ -47,7 +59,10 @@ def create_demo(data):
     return output
 
 
-async def process_song(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def process_song(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
     post = update.channel_post
 
     if not post:
@@ -59,7 +74,10 @@ async def process_song(update: Update, context: ContextTypes.DEFAULT_TYPE):
     media = post.audio
 
     if not media and post.document:
-        if post.document.mime_type and post.document.mime_type.startswith("audio/"):
+        if (
+            post.document.mime_type
+            and post.document.mime_type.startswith("audio/")
+        ):
             media = post.document
 
     if not media:
@@ -71,14 +89,17 @@ async def process_song(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     try:
         telegram_file = await context.bot.get_file(media.file_id)
+
         audio_data = io.BytesIO()
         await telegram_file.download_to_memory(audio_data)
 
         demo = await asyncio.to_thread(
-            create_demo, audio_data.getvalue()
+            create_demo,
+            audio_data.getvalue()
         )
 
         if demo is None:
+            logger.info("Audio is shorter than 30 seconds")
             return
 
         await context.bot.send_audio(
@@ -101,13 +122,19 @@ def main():
 
     app.add_handler(
         MessageHandler(
-            filters.UpdateType.CHANNEL_POST,
+            filters.AUDIO | filters.Document.AUDIO,
             process_song
         )
     )
 
-    logger.info("DELAVAJF bot is running")
-    app.run_polling(
+    hostname = os.environ["RENDER_EXTERNAL_HOSTNAME"]
+    port = int(os.environ.get("PORT", 10000))
+
+    app.run_webhook(
+        listen="0.0.0.0",
+        port=port,
+        url_path="telegram",
+        webhook_url=f"https://{hostname}/telegram",
         allowed_updates=Update.ALL_TYPES
     )
 
